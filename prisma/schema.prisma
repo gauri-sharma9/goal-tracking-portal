@@ -7,18 +7,279 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+// ─── Enums ────────────────────────────────────────────────────
 enum Role {
   EMPLOYEE
   MANAGER
   ADMIN
 }
 
-model User {
+enum UoMType {
+  MIN       // Higher is better (revenue, units)
+  MAX       // Lower is better (TAT, cost)
+  TIMELINE  // Date-based completion
+  ZERO      // Zero = success (incidents)
+}
+
+enum SheetStatus {
+  DRAFT
+  SUBMITTED
+  APPROVED
+  RETURNED
+}
+
+enum GoalStatus {
+  NOT_STARTED
+  ON_TRACK
+  AT_RISK
+  COMPLETED
+}
+
+enum CyclePhase {
+  GOAL_SETTING
+  Q1
+  Q2
+  Q3
+  Q4
+}
+
+enum EscalationStatus {
+  OPEN
+  ACKNOWLEDGED
+  RESOLVED
+}
+
+// ─── Department ───────────────────────────────────────────────
+model Department {
   id        String   @id @default(cuid())
-  name      String
-  email     String   @unique
-  password  String
-  role      Role
+  name      String   @unique
+  code      String   @unique
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  users     User[]
+}
+
+// ─── User ─────────────────────────────────────────────────────
+model User {
+  id           String      @id @default(cuid())
+  employeeId   String?     @unique
+  name         String
+  email        String      @unique
+  passwordHash String
+  role         Role        @default(EMPLOYEE)
+  designation  String?
+  avatarUrl    String?
+  isActive     Boolean     @default(true)
+  lastLoginAt  DateTime?
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  departmentId String?
+  department   Department? @relation(fields: [departmentId], references: [id])
+
+  managerId    String?
+  manager      User?       @relation("ReportsTo", fields: [managerId], references: [id])
+  directReports User[]     @relation("ReportsTo")
+
+  goalSheets         GoalSheet[]    @relation("EmployeeSheets")
+  managedSheets      GoalSheet[]    @relation("ManagerSheets")
+  checkins           CheckIn[]
+  auditLogs          AuditLog[]
+  notifications      Notification[]
+  resolvedEscalations Escalation[]  @relation("ResolvedBy")
+  escalations        Escalation[]   @relation("EscalationTarget")
+}
+
+// ─── Cycle ────────────────────────────────────────────────────
+model Cycle {
+  id          String     @id @default(cuid())
+  year        Int
+  phase       CyclePhase
+  label       String
+  opensAt     DateTime
+  closesAt    DateTime
+  isActive    Boolean    @default(false)
+  createdAt   DateTime   @default(now())
+
+  achievements Achievement[]
+  checkins     CheckIn[]
+  escalations  Escalation[]
+
+  @@unique([year, phase])
+}
+
+// ─── Thrust Area ──────────────────────────────────────────────
+model ThrustArea {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  color       String   @default("#6366f1")
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  goals       Goal[]
+}
+
+// ─── Goal Sheet ───────────────────────────────────────────────
+model GoalSheet {
+  id           String      @id @default(cuid())
+  year         Int         @default(2025)
+  status       SheetStatus @default(DRAFT)
+  submittedAt  DateTime?
+  approvedAt   DateTime?
+  returnedAt   DateTime?
+  returnReason String?
+  managerNote  String?
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  employeeId   String
+  employee     User        @relation("EmployeeSheets", fields: [employeeId], references: [id])
+
+  managerId    String?
+  manager      User?       @relation("ManagerSheets", fields: [managerId], references: [id])
+
+  goals        Goal[]
+  checkins     CheckIn[]
+
+  @@unique([employeeId, year])
+}
+
+// ─── Goal ─────────────────────────────────────────────────────
+model Goal {
+  id            String    @id @default(cuid())
+  title         String
+  description   String?
+  uom           UoMType
+  targetValue   Float?
+  targetDate    DateTime?
+  weightage     Float
+  isShared      Boolean   @default(false)
+  isLocked      Boolean   @default(false)
+  displayOrder  Int       @default(0)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  goalSheetId   String
+  goalSheet     GoalSheet  @relation(fields: [goalSheetId], references: [id], onDelete: Cascade)
+
+  thrustAreaId  String?
+  thrustArea    ThrustArea? @relation(fields: [thrustAreaId], references: [id])
+
+  sharedFromId  String?
+  sharedFrom    Goal?      @relation("SharedGoals", fields: [sharedFromId], references: [id])
+  sharedCopies  Goal[]     @relation("SharedGoals")
+
+  achievements  Achievement[]
+  auditLogs     AuditLog[]
+}
+
+// ─── Achievement ──────────────────────────────────────────────
+model Achievement {
+  id          String     @id @default(cuid())
+  actualValue Float?
+  actualDate  DateTime?
+  status      GoalStatus @default(NOT_STARTED)
+  remarks     String?
+  score       Float?     // computed 0.0–1.5 scale
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  goalId      String
+  goal        Goal       @relation(fields: [goalId], references: [id], onDelete: Cascade)
+
+  cycleId     String
+  cycle       Cycle      @relation(fields: [cycleId], references: [id])
+
+  @@unique([goalId, cycleId])
+}
+
+// ─── Check-in ─────────────────────────────────────────────────
+model CheckIn {
+  id          String   @id @default(cuid())
+  comment     String?
+  ratingNote  String?
+  completedAt DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  goalSheetId String
+  goalSheet   GoalSheet @relation(fields: [goalSheetId], references: [id], onDelete: Cascade)
+
+  cycleId     String
+  cycle       Cycle     @relation(fields: [cycleId], references: [id])
+
+  managerId   String
+  manager     User      @relation(fields: [managerId], references: [id])
+
+  @@unique([goalSheetId, cycleId])
+}
+
+// ─── Audit Log ────────────────────────────────────────────────
+model AuditLog {
+  id            String   @id @default(cuid())
+  entityType    String   // 'goal' | 'goal_sheet' | 'achievement'
+  entityId      String
+  action        String   // 'create' | 'update' | 'approve' | 'unlock' etc.
+  fieldName     String?
+  oldValue      String?
+  newValue      String?
+  changedByRole Role
+  ipAddress     String?
+  createdAt     DateTime @default(now())
+
+  changedById   String
+  changedBy     User     @relation(fields: [changedById], references: [id])
+
+  goalId        String?
+  goal          Goal?    @relation(fields: [goalId], references: [id])
+}
+
+// ─── Notification ─────────────────────────────────────────────
+model Notification {
+  id        String   @id @default(cuid())
+  type      String
+  title     String
+  message   String?
+  isRead    Boolean  @default(false)
+  actionUrl String?
+  createdAt DateTime @default(now())
+
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// ─── Escalation Rule ──────────────────────────────────────────
+model EscalationRule {
+  id              String      @id @default(cuid())
+  name            String
+  triggerEvent    String
+  daysThreshold   Int
+  notifyEmployee  Boolean     @default(true)
+  notifyManager   Boolean     @default(true)
+  notifyHR        Boolean     @default(false)
+  isActive        Boolean     @default(true)
+  createdAt       DateTime    @default(now())
+  escalations     Escalation[]
+}
+
+// ─── Escalation ───────────────────────────────────────────────
+model Escalation {
+  id          String           @id @default(cuid())
+  status      EscalationStatus @default(OPEN)
+  notes       String?
+  triggeredAt DateTime         @default(now())
+  resolvedAt  DateTime?
+  createdAt   DateTime         @default(now())
+
+  ruleId      String
+  rule        EscalationRule   @relation(fields: [ruleId], references: [id])
+
+  targetUserId String
+  targetUser   User            @relation("EscalationTarget", fields: [targetUserId], references: [id])
+
+  cycleId     String?
+  cycle       Cycle?           @relation(fields: [cycleId], references: [id])
+
+  resolvedById String?
+  resolvedBy   User?           @relation("ResolvedBy", fields: [resolvedById], references: [id])
 }
